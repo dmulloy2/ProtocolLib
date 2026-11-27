@@ -30,6 +30,9 @@ public final class MinecraftFields {
      */
     public static Object getNetworkManager(Player player) {
         Object nmsPlayer = BukkitUnwrapper.getInstance().unwrapItem(player);
+        if (nmsPlayer == null || !MinecraftReflection.is(MinecraftReflection.getEntityPlayerClass(), nmsPlayer)) {
+            return null;
+        }
 
         if (NETWORK_ACCESSOR == null) {
             Class<?> networkClass = MinecraftReflection.getNetworkManagerClass();

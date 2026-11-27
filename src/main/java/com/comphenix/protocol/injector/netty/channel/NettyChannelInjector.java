@@ -377,7 +377,7 @@ public class NettyChannelInjector implements Injector {
         }
 
         // check if the name of the player is already known to the injector
-        if (this.playerName != null) {
+        if (this.playerName != null && this.networkManager != null) {
             Player bukkitPlayer = Bukkit.getPlayerExact(this.playerName);
             if (bukkitPlayer != null && MinecraftFields.getNetworkManager(bukkitPlayer) == this.networkManager) {
                 this.player = bukkitPlayer;
