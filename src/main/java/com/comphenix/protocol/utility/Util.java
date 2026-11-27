@@ -56,6 +56,10 @@ public final class Util {
      * @return true if the class may be kept in a static cache of ProtocolLib.
      */
     public static boolean isLoadedByProtocolLibOrParent(Class<?> type) {
+        if (type == null) {
+            return false;
+        }
+
         ClassLoader loader = type.getClassLoader();
         if (loader == null) {
             return true;
