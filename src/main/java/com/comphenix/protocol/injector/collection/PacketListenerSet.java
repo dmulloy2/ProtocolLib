@@ -134,13 +134,26 @@ public abstract class PacketListenerSet {
             return snapshot;
         }
 
-        Set<Class<?>> classes = new HashSet<>();
-        for (PacketType packetType : this.map.getPacketTypes()) {
-            classes.addAll(PacketRegistry.getPacketClasses(packetType));
+        ImmutableSet<PacketType> packetTypes = this.map.getPacketTypes();
+        if (packetTypes.isEmpty()) {
+            snapshot = new PacketClassSnapshot(epoch, Collections.emptySet());
+            this.packetClasses = snapshot;
+            return snapshot;
         }
 
-        // re-read the epoch: the lookups above may have initialized the registry
-        snapshot = new PacketClassSnapshot(PacketRegistry.getRegisterEpoch(), Collections.unmodifiableSet(classes));
+        // retry if the registry is initialized or rebuilt mid-loop, so the snapshot is never stamped with a newer epoch
+        // while still holding classes read from an earlier register
+        Set<Class<?>> classes;
+        int builtEpoch;
+        do {
+            builtEpoch = PacketRegistry.getRegisterEpoch();
+            classes = new HashSet<>();
+            for (PacketType packetType : packetTypes) {
+                classes.addAll(PacketRegistry.getPacketClasses(packetType));
+            }
+        } while (builtEpoch != PacketRegistry.getRegisterEpoch());
+
+        snapshot = new PacketClassSnapshot(builtEpoch, Collections.unmodifiableSet(classes));
         this.packetClasses = snapshot;
         return snapshot;
     }

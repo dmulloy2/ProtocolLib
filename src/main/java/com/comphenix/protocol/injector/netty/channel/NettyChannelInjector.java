@@ -42,6 +42,7 @@ import com.comphenix.protocol.utility.MinecraftProtocolVersion;
 import com.comphenix.protocol.utility.MinecraftReflection;
 import com.comphenix.protocol.utility.MinecraftVersion;
 import com.comphenix.protocol.utility.MinecraftFields;
+import com.comphenix.protocol.utility.Util;
 import com.comphenix.protocol.wrappers.WrappedGameProfile;
 import com.google.common.collect.MapMaker;
 
@@ -82,13 +83,21 @@ public class NettyChannelInjector implements Injector {
     private static final Map<Class<?>, FieldAccessor> CHANNEL_ACCESSORS = new ConcurrentHashMap<>();
 
     static FieldAccessor getChannelAccessor(Class<?> networkManagerClass) {
-        return CHANNEL_ACCESSORS.computeIfAbsent(networkManagerClass, type -> {
-            Field channelField = FuzzyReflection.fromClass(type, true).getField(FuzzyFieldContract.newBuilder()
+        FieldAccessor accessor = CHANNEL_ACCESSORS.get(networkManagerClass);
+        if (accessor == null) {
+            Field channelField = FuzzyReflection.fromClass(networkManagerClass, true).getField(FuzzyFieldContract.newBuilder()
                     .typeExact(Channel.class)
                     .banModifier(Modifier.STATIC)
                     .build());
-            return Accessors.getFieldAccessor(channelField);
-        });
+            accessor = Accessors.getFieldAccessor(channelField);
+            if (Util.isLoadedByProtocolLibOrParent(networkManagerClass)) {
+                FieldAccessor existing = CHANNEL_ACCESSORS.putIfAbsent(networkManagerClass, accessor);
+                if (existing != null) {
+                    accessor = existing;
+                }
+            }
+        }
+        return accessor;
     }
 
     private static String getRandomKey() {

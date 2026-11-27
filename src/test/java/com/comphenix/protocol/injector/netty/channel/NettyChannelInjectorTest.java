@@ -1,7 +1,10 @@
 package com.comphenix.protocol.injector.netty.channel;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.util.List;
+import java.util.Map;
 
 import com.comphenix.protocol.BukkitInitialization;
 import com.comphenix.protocol.PacketType;
@@ -206,6 +209,32 @@ public class NettyChannelInjectorTest {
         }
     }
 
+    @Test
+    public void testChannelAccessorDoesNotCacheForeignClassLoader() throws Exception {
+        ClassLoader foreignLoader = new ClassLoader(NettyChannelInjectorTest.class.getClassLoader()) {
+            @Override
+            protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+                if (!name.equals(ForeignNetworkManager.class.getName())) {
+                    return super.loadClass(name, resolve);
+                }
+                try (InputStream input = getParent().getResourceAsStream(name.replace('.', '/') + ".class")) {
+                    byte[] bytes = input.readAllBytes();
+                    return defineClass(name, bytes, 0, bytes.length);
+                } catch (IOException e) {
+                    throw new ClassNotFoundException(name, e);
+                }
+            }
+        };
+
+        Class<?> foreignClass = foreignLoader.loadClass(ForeignNetworkManager.class.getName());
+        assertNotNull(NettyChannelInjector.getChannelAccessor(foreignClass));
+
+        Field cacheField = NettyChannelInjector.class.getDeclaredField("CHANNEL_ACCESSORS");
+        cacheField.setAccessible(true);
+        Map<?, ?> cache = (Map<?, ?>) cacheField.get(null);
+        assertFalse(cache.containsKey(foreignClass));
+    }
+
     private static NettyChannelInjector createInjector(ListenerManager listenerManager) throws Exception {
         // the real Connection can't be loaded in tests, so the injector gets a stand-in and a mocked invoker
         NettyChannelInjector injector;
@@ -250,5 +279,10 @@ public class NettyChannelInjectorTest {
         PacketContainer bundle = new PacketContainer(PacketType.Play.Server.BUNDLE);
         bundle.getPacketBundles().write(0, List.of(packets));
         return bundle;
+    }
+
+    @SuppressWarnings("unused")
+    private static final class ForeignNetworkManager {
+        private Channel channel;
     }
 }

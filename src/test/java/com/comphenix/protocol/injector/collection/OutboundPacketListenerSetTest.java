@@ -1,6 +1,8 @@
 package com.comphenix.protocol.injector.collection;
 
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -10,19 +12,23 @@ import com.comphenix.protocol.error.ErrorReporter;
 import com.comphenix.protocol.events.PacketAdapter;
 import com.comphenix.protocol.events.PacketContainer;
 import com.comphenix.protocol.events.PacketEvent;
+import com.comphenix.protocol.injector.packet.PacketRegistry;
 import com.comphenix.protocol.wrappers.Converters;
 
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 
 public class OutboundPacketListenerSetTest {
 
@@ -143,6 +149,30 @@ public class OutboundPacketListenerSetTest {
 
         listenerSet.removeListener(listener);
         assertFalse(listenerSet.mayContainPacketClass(chatClass));
+    }
+
+    @Test
+    public void testPacketClassSnapshotRetriesWhenRegistryEpochChangesMidRebuild() {
+        OutboundPacketListenerSet listenerSet = new OutboundPacketListenerSet(null, mock(ErrorReporter.class));
+        Class<?> chatClass = PacketType.Play.Server.SYSTEM_CHAT.getPacketClass();
+        listenerSet.addListener(new PacketAdapter(mock(Plugin.class), PacketType.Play.Server.SYSTEM_CHAT) { });
+
+        AtomicInteger epoch = new AtomicInteger(10);
+        AtomicInteger lookups = new AtomicInteger();
+        try (MockedStatic<PacketRegistry> registry = mockStatic(PacketRegistry.class, CALLS_REAL_METHODS)) {
+            registry.when(PacketRegistry::getRegisterEpoch).thenAnswer(invocation -> epoch.get());
+            registry.when(() -> PacketRegistry.getPacketClasses(PacketType.Play.Server.SYSTEM_CHAT)).thenAnswer(invocation -> {
+                if (lookups.incrementAndGet() == 1) {
+                    // simulate a concurrent registry rebuild mid-loop
+                    epoch.incrementAndGet();
+                    return Set.of();
+                }
+                return Set.of(chatClass);
+            });
+
+            assertTrue(listenerSet.mayContainPacketClass(chatClass));
+            assertEquals(2, lookups.get());
+        }
     }
 
     private static OutboundPacketListenerSet createListenerSet(Consumer<PacketEvent> callback) {

@@ -43,7 +43,11 @@ public final class ChatWarningLimiter {
             windowStart = now;
             messagesInWindow = 0;
         }
-        return ++messagesInWindow <= MAX_MESSAGES_PER_WINDOW;
+        if (messagesInWindow >= MAX_MESSAGES_PER_WINDOW) {
+            return false;
+        }
+        messagesInWindow++;
+        return true;
     }
 
     /**

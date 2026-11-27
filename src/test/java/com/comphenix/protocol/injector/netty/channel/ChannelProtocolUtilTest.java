@@ -4,13 +4,17 @@ import com.comphenix.protocol.BukkitInitialization;
 import com.comphenix.protocol.PacketType;
 
 import io.netty.channel.embedded.EmbeddedChannel;
+import net.minecraft.network.ConnectionProtocol;
 import net.minecraft.network.PacketEncoder;
+import net.minecraft.network.ProtocolInfo;
 import net.minecraft.network.protocol.login.LoginProtocols;
 import net.minecraft.network.protocol.status.StatusProtocols;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 public class ChannelProtocolUtilTest {
 
@@ -35,6 +39,20 @@ public class ChannelProtocolUtilTest {
 
         channel.pipeline().remove("encoder");
         assertEquals(PacketType.Protocol.UNKNOWN, ChannelProtocolUtil.getProtocol(channel, PacketType.Sender.SERVER, cache));
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public void testUnknownProtocolIsNotCached() {
+        ProtocolInfo protocolInfo = mock(ProtocolInfo.class);
+        when(protocolInfo.id()).thenReturn(null, ConnectionProtocol.PLAY);
+
+        EmbeddedChannel channel = new EmbeddedChannel();
+        channel.pipeline().addLast("encoder", new PacketEncoder<>(protocolInfo));
+        ChannelProtocolUtil.ProtocolCache cache = new ChannelProtocolUtil.ProtocolCache();
+
+        assertEquals(PacketType.Protocol.UNKNOWN, ChannelProtocolUtil.getProtocol(channel, PacketType.Sender.SERVER, cache));
+        assertEquals(PacketType.Protocol.PLAY, ChannelProtocolUtil.getProtocol(channel, PacketType.Sender.SERVER, cache));
     }
 
 	/*

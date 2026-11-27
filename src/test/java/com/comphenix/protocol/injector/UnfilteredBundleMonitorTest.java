@@ -31,6 +31,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -74,6 +76,29 @@ public class UnfilteredBundleMonitorTest {
         }
     }
 
+    @Test
+    public void testUnfilteredBundleWithoutListenedSubPacketsSkipsMonitorListeners() throws ReflectiveOperationException {
+        AtomicInteger monitorCalls = new AtomicInteger();
+        PacketFilterManager manager = createManager(monitorCalls, false);
+        OutboundPacketListenerSet outboundListeners = spy(
+                (OutboundPacketListenerSet) getField(manager, "outboundListeners"));
+        setField(manager, "outboundListeners", outboundListeners);
+
+        PacketContainer bundle = new PacketContainer(PacketType.Play.Server.BUNDLE);
+        bundle.getPacketBundles().write(0, List.of(new PacketContainer(PacketType.Play.Server.KEEP_ALIVE)));
+
+        ProtocolScheduler scheduler = mock(ProtocolScheduler.class);
+        try (MockedStatic<ProtocolLibrary> protocolLibrary = mockStatic(ProtocolLibrary.class, CALLS_REAL_METHODS)) {
+            protocolLibrary.when(ProtocolLibrary::getScheduler).thenReturn(scheduler);
+
+            manager.sendServerPacket(mock(Player.class), bundle, null, false);
+
+            assertEquals(0, monitorCalls.get());
+            verify(scheduler, never()).runTask(any());
+            verify(outboundListeners, never()).invoke(any(), any());
+        }
+    }
+
     private static PacketFilterManager createManager(AtomicInteger monitorCalls, boolean primaryThread)
             throws ReflectiveOperationException {
         PacketTypeListenerSet mainThreadPacketTypes = new PacketTypeListenerSet();
@@ -109,6 +134,12 @@ public class UnfilteredBundleMonitorTest {
                 new PacketContainer(PacketType.Play.Server.KEEP_ALIVE),
                 new PacketContainer(PacketType.Play.Server.SYSTEM_CHAT)));
         return bundle;
+    }
+
+    private static Object getField(Object target, String name) throws ReflectiveOperationException {
+        Field field = PacketFilterManager.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(target);
     }
 
     private static void setField(Object target, String name, Object value) throws ReflectiveOperationException {
