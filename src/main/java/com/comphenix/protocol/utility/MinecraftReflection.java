@@ -27,6 +27,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.regex.Matcher;
@@ -76,7 +77,7 @@ public final class MinecraftReflection {
     private static final Pattern PACKAGE_VERSION_MATCHER = Pattern.compile(".*\\.(v\\d+_\\d+_\\w*\\d+)");
 
     // Cache of getBukkitEntity
-    private static final Map<Class<?>, MethodAccessor> BUKKIT_ENTITY_CACHE = new HashMap<>();
+    private static final Map<Class<?>, MethodAccessor> BUKKIT_ENTITY_CACHE = new ConcurrentHashMap<>();
 
     /**
      * The Entity package in Forge 1.5.2
@@ -638,6 +639,7 @@ public final class MinecraftReflection {
 
     private static volatile Class<?> cachedPacketClass;
     private static volatile Optional<Class<?>> cachedPackedBundlePacketClass;
+    private static volatile Optional<Class<?>> cachedBundleDelimiterClass;
 
     public static Class<?> getByteBufClass() {
         return getClass("io.netty.buffer.ByteBuf");
@@ -681,7 +683,13 @@ public final class MinecraftReflection {
     }
 
     public static Optional<Class<?>> getBundleDelimiterClass() {
-        return getOptionalNMS("network.protocol.BundleDelimiterPacket","BundleDelimiterPacket");
+        // checked for every new packet, avoid the name based lookup after the first call
+        Optional<Class<?>> delimiterClass = cachedBundleDelimiterClass;
+        if (delimiterClass == null) {
+            delimiterClass = getOptionalNMS("network.protocol.BundleDelimiterPacket","BundleDelimiterPacket");
+            cachedBundleDelimiterClass = delimiterClass;
+        }
+        return delimiterClass;
     }
 
     public static Class<?> getIChatBaseComponentArrayClass() {
@@ -1737,7 +1745,7 @@ public final class MinecraftReflection {
     }
 
     public static Class<?> getSectionPosition() {
-        return getMinecraftClass("core.SectionPosition", "core.SectionPos", "SectionPosition");
+        return getSectionPositionClass();
     }
 
     public static Class<?> getChunkProviderServer() {

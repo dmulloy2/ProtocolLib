@@ -17,8 +17,6 @@
 
 package com.comphenix.protocol.reflect;
 
-import java.lang.ref.Reference;
-import java.lang.ref.SoftReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.ParameterizedType;
@@ -31,19 +29,14 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 import com.comphenix.protocol.injector.StructureCache;
 import com.comphenix.protocol.reflect.accessors.Accessors;
 import com.comphenix.protocol.reflect.accessors.FieldAccessor;
-import com.comphenix.protocol.reflect.instances.BannedGenerator;
-import com.comphenix.protocol.reflect.instances.DefaultInstances;
-import com.comphenix.protocol.reflect.instances.InstanceProvider;
-import com.comphenix.protocol.utility.MinecraftReflection;
-
-import com.google.common.collect.HashBasedTable;
-import com.google.common.collect.Table;
+import com.comphenix.protocol.utility.Util;
 
 /**
  * Provides list-oriented access to the fields of a Minecraft packet.
@@ -55,8 +48,14 @@ import com.google.common.collect.Table;
  */
 public class StructureModifier<T> {
 
-    // Instance generator we will use
-    private static final DefaultInstances DEFAULT_GENERATOR = getDefaultGenerator();
+    // Field accessors per class and excluded superclass. Accessors are immutable and thread-safe, so a single cache is
+    // shared by every thread. A plain map (instead of a ClassValue) is used on purpose: values stored in a ClassValue
+    // of a server class would keep this plugin's class loader alive after a reload.
+    private static final Map<Class<?>, Map<Class<?>, List<FieldAccessor>>> FIELD_CACHE = new ConcurrentHashMap<>();
+
+    // Shared modifiers created by forClass
+    private static final Map<Class<?>, StructureModifier<Object>> SHARED_MODIFIERS = new ConcurrentHashMap<>();
+
     // a structure modifier which does nothing
     private static final StructureModifier<Object> NO_OP_MODIFIER = new StructureModifier<Object>() {
         @Override
@@ -88,10 +87,13 @@ public class StructureModifier<T> {
 
     // Improved default values
     protected Map<FieldAccessor, Integer> defaultFields;
-    // Cache of previous types
+    // Cache of previous types, as given to initialize. This class uses derivedModifiers instead; the field is NULL for
+    // modifiers created by withType, whose cache is only created when it is first needed.
     protected Map<Class<?>, StructureModifier<?>> subtypeCache;
-    // Cache of previous parameterized types
-    private Map<List<Type>, StructureModifier<?>> paramTypeCache = new HashMap<>();
+    // Modifiers derived from this one by field type, shared with all copies created by withTarget
+    private DerivedModifiers derivedModifiers;
+
+    private static final Class<?>[] NO_PARAM_TYPES = new Class<?>[0];
 
     // Whether or subclasses should handle conversion
     protected boolean customConvertHandling;
@@ -120,7 +122,7 @@ public class StructureModifier<T> {
         List<FieldAccessor> fields = getFields(targetType, superclassExclude);
         Map<FieldAccessor, Integer> defaults = requireDefault ? generateDefaultFields(fields) : new HashMap<>();
 
-        this.initialize(targetType, Object.class, fields, defaults, null, new HashMap<>());
+        this.initialize(targetType, Object.class, fields, defaults, null, new ConcurrentHashMap<>());
     }
 
     /**
@@ -130,13 +132,58 @@ public class StructureModifier<T> {
 
     }
 
-    private static DefaultInstances getDefaultGenerator() {
-        List<InstanceProvider> providers = new ArrayList<>();
+    /**
+     * The modifiers derived from a modifier by field type, shared by the modifier and every copy created by withTarget.
+     * <p>
+     * Most modifiers, such as those returned by the typed getters of a packet, are never narrowed further. Their maps
+     * are only created when a derived modifier is first stored, instead of two maps for every modifier.
+     */
+    private static final class DerivedModifiers {
 
-        // Prevent certain classes from being generated
-        providers.add(new BannedGenerator(MinecraftReflection.getItemStackClass(), MinecraftReflection.getBlockClass()));
-        providers.addAll(DefaultInstances.DEFAULT.getRegistered());
-        return DefaultInstances.fromCollection(providers);
+        private volatile Map<Class<?>, StructureModifier<?>> byType;
+        private volatile Map<List<Type>, StructureModifier<?>> byParamType;
+
+        DerivedModifiers(Map<Class<?>, StructureModifier<?>> byType) {
+            this.byType = byType;
+        }
+
+        StructureModifier<?> get(Class<?> type) {
+            Map<Class<?>, StructureModifier<?>> map = this.byType;
+            return map == null ? null : map.get(type);
+        }
+
+        StructureModifier<?> get(List<Type> paramTypeKey) {
+            Map<List<Type>, StructureModifier<?>> map = this.byParamType;
+            return map == null ? null : map.get(paramTypeKey);
+        }
+
+        void put(Class<?> type, StructureModifier<?> modifier) {
+            Map<Class<?>, StructureModifier<?>> map = this.byType;
+            if (map == null) {
+                synchronized (this) {
+                    map = this.byType;
+                    if (map == null) {
+                        map = new ConcurrentHashMap<>();
+                        this.byType = map;
+                    }
+                }
+            }
+            map.put(type, modifier);
+        }
+
+        void put(List<Type> paramTypeKey, StructureModifier<?> modifier) {
+            Map<List<Type>, StructureModifier<?>> map = this.byParamType;
+            if (map == null) {
+                synchronized (this) {
+                    map = this.byParamType;
+                    if (map == null) {
+                        map = new ConcurrentHashMap<>();
+                        this.byParamType = map;
+                    }
+                }
+            }
+            map.put(paramTypeKey, modifier);
+        }
     }
 
     // Used to generate plausible default values
@@ -147,7 +194,6 @@ public class StructureModifier<T> {
         for (FieldAccessor accessor : fields) {
             Field field = accessor.getField();
             if (!field.getType().isPrimitive()) {// && !Modifier.isFinal(field.getModifiers())) {
-                // if (DEFAULT_GENERATOR.hasDefault(field.getType())) {
                 if (StructureCache.canCreateInstance(field.getType())) {
                     requireDefaults.put(accessor, currentFieldIndex);
                 }
@@ -160,33 +206,79 @@ public class StructureModifier<T> {
         return requireDefaults;
     }
 
-    // Used to filter out irrelevant fields
-    private static final ThreadLocal<Table<Class<?>, Class<?>, Reference<List<FieldAccessor>>>>
-        fieldCacheLocal = ThreadLocal.withInitial(HashBasedTable::create);
+    /**
+     * Retrieves a shared modifier for every non-static field of the given class, which is created only once per class.
+     * This is the cheap alternative to {@code new StructureModifier<>(type, null, false)} for code that needs to access
+     * the fields of many instances of the same class.
+     * <p>
+     * The returned modifier has no target; bind it to an instance with {@link #withTarget(Object)} before reading or
+     * writing. Default values are not discovered, so {@link #writeDefaults()} does nothing.
+     *
+     * @param type the class to access the fields of.
+     * @return the shared modifier for the class.
+     */
+    public static StructureModifier<Object> forClass(Class<?> type) {
+        StructureModifier<Object> modifier = SHARED_MODIFIERS.get(type);
+        if (modifier == null) {
+            // not computeIfAbsent: building a modifier may recursively access this map
+            modifier = new StructureModifier<>(type, null, false);
+            if (!Util.isLoadedByProtocolLibOrParent(type)) {
+                // the class of another plugin: sharing it would keep that plugin's class loader alive
+                return modifier;
+            }
+            StructureModifier<Object> existing = SHARED_MODIFIERS.putIfAbsent(type, modifier);
+            if (existing != null) {
+                modifier = existing;
+            }
+        }
+        return modifier;
+    }
+
     private static final Class<?> NULL_CACHE_CLASS_REPLACEMENT = Void.class;
+
+    private static List<FieldAccessor> findFields(Class<?> type, Class<?> superclassExclude) {
+        return FuzzyReflection.fromClass(type, true)
+            .getDeclaredFields(superclassExclude)
+            .stream()
+            .filter(field -> !Modifier.isStatic(field.getModifiers()))
+            .map(Accessors::getFieldAccessor)
+            .collect(Collectors.toList());
+    }
+
+    private static boolean isCacheableLookup(Class<?> fieldType, Class<?>[] paramTypes) {
+        if (!Util.isLoadedByProtocolLibOrParent(fieldType)) {
+            return false;
+        }
+        for (Class<?> paramType : paramTypes) {
+            if (!Util.isLoadedByProtocolLibOrParent(paramType)) {
+                return false;
+            }
+        }
+        return true;
+    }
 
     // Used to filter out irrelevant fields
     private static List<FieldAccessor> getFields(Class<?> type, Class<?> superclassExclude) {
         if (type == null) {
             throw new IllegalArgumentException("Type cannot be NULL.");
         }
-        Table<Class<?>, Class<?>, Reference<List<FieldAccessor>>> fieldCache = fieldCacheLocal.get();
+        if (!Util.isLoadedByProtocolLibOrParent(type)
+                || (superclassExclude != null && !Util.isLoadedByProtocolLibOrParent(superclassExclude))) {
+            // a class of another plugin: caching its fields, or using it as a cache key, would keep that plugin's
+            // class loader alive
+            return findFields(type, superclassExclude);
+        }
+
         Class<?> superclassKey = superclassExclude == null ? NULL_CACHE_CLASS_REPLACEMENT : superclassExclude;
-        Reference<List<FieldAccessor>> cacheEntryReference = fieldCache.get(type, superclassKey);
-        if (cacheEntryReference != null) {
-            List<FieldAccessor> cacheEntry = cacheEntryReference.get();
-            if (cacheEntry != null) {
-                return cacheEntry;
+        Map<Class<?>, List<FieldAccessor>> cache = FIELD_CACHE.computeIfAbsent(type, key -> new ConcurrentHashMap<>());
+        List<FieldAccessor> accessors = cache.get(superclassKey);
+        if (accessors == null) {
+            accessors = findFields(type, superclassExclude);
+            List<FieldAccessor> existing = cache.putIfAbsent(superclassKey, accessors);
+            if (existing != null) {
+                accessors = existing;
             }
         }
-        List<FieldAccessor> accessors = FuzzyReflection.fromClass(type, true)
-            .getDeclaredFields(superclassExclude)
-            .stream()
-            .filter(field -> !Modifier.isStatic(field.getModifiers()))
-            .map(Accessors::getFieldAccessor)
-            .collect(Collectors.toList());
-        fieldCache.put(type, superclassKey, new SoftReference<>(accessors));
-        fieldCache.cellSet().removeIf(entry -> entry.getValue().get() == null);
         return accessors;
     }
 
@@ -196,6 +288,8 @@ public class StructureModifier<T> {
      * @param other - information to set.
      */
     protected void initialize(StructureModifier<T> other) {
+        // share the derived modifiers before initializing, so that initialize does not create new ones
+        this.derivedModifiers = other.derivedModifiers;
         this.initialize(
                 other.targetType,
                 other.fieldType,
@@ -203,7 +297,6 @@ public class StructureModifier<T> {
                 other.defaultFields,
                 other.converter,
                 other.subtypeCache);
-        this.paramTypeCache = other.paramTypeCache;
     }
 
     /**
@@ -214,7 +307,7 @@ public class StructureModifier<T> {
      * @param data          - list of fields to modify.
      * @param defaultFields - list of fields that will be automatically initialized.
      * @param converter     - converts between the common field type and the actual type the consumer expects.
-     * @param subTypeCache  - a structure modifier cache.
+     * @param subTypeCache  - a structure modifier cache, or NULL to create one when it is first needed.
      */
     protected void initialize(
             Class<?> targetType,
@@ -230,6 +323,10 @@ public class StructureModifier<T> {
         this.defaultFields = defaultFields;
         this.converter = converter;
         this.subtypeCache = subTypeCache;
+        // keep the derived modifiers shared by initialize(other), unless a different cache is given
+        if (this.derivedModifiers == null || (subTypeCache != null && subTypeCache != this.derivedModifiers.byType)) {
+            this.derivedModifiers = new DerivedModifiers(subTypeCache);
+        }
     }
 
     /**
@@ -389,7 +486,7 @@ public class StructureModifier<T> {
     }
 
     /**
-     * Sets all non-primitive fields to a more fitting default value. See {@link DefaultInstances#getDefault(Class)}.
+     * Writes default values to non-primitive fields for which a default instance can be created.
      *
      * @return The current structure modifier - for chaining.
      * @throws FieldAccessException If we're unable to write to the fields due to a security limitation.
@@ -511,7 +608,7 @@ public class StructureModifier<T> {
      * @return A structure modifier for fields of this type.
      */
     public <R> StructureModifier<R> withType(Class<?> fieldType, EquivalentConverter<R> converter) {
-        return this.withParamType(fieldType, converter);
+        return this.withParamType(fieldType, converter, NO_PARAM_TYPES);
     }
 
     /**
@@ -542,13 +639,21 @@ public class StructureModifier<T> {
             paramTypeKey.addAll(Arrays.asList(paramTypes));
         }
 
+        DerivedModifiers derived = this.derivedModifiers;
+        if (derived == null) {
+            // only possible for modifiers that were never initialized
+            derived = new DerivedModifiers(null);
+            this.derivedModifiers = derived;
+        }
+
         // Do we need to update the cache?
         StructureModifier<R> result = (StructureModifier<R>) (paramTypeKey == null
-                ? this.subtypeCache.get(fieldType)
-                : this.paramTypeCache.get(paramTypeKey));
+                ? derived.get(fieldType)
+                : derived.get(paramTypeKey));
         if (result == null) {
             List<FieldAccessor> fields = new ArrayList<>();
-            Map<FieldAccessor, Integer> defaults = new HashMap<>();
+            // most derived modifiers have no default fields and only read them, so they share an empty map
+            Map<FieldAccessor, Integer> defaults = null;
 
             // filter out all fields we don't need
             for (int i = 0; i < this.accessors.size(); i++) {
@@ -578,16 +683,22 @@ public class StructureModifier<T> {
                 // this field should be included
                 fields.add(accessor);
                 if (this.defaultFields.containsKey(accessor)) {
+                    if (defaults == null) {
+                        defaults = new HashMap<>();
+                    }
                     defaults.put(accessor, i);
                 }
             }
 
-            // Cache structure modifiers
-            result = this.withFieldType(fieldType, fields, defaults);
-            if (paramTypeKey == null) {
-                this.subtypeCache.put(fieldType, result);
-            } else {
-                this.paramTypeCache.put(paramTypeKey, result);
+            // Cache structure modifiers, unless the lookup uses a class of another plugin: modifiers can be shared
+            // statically, and the cache entry would keep that plugin's class loader alive
+            result = this.withFieldType(fieldType, fields, defaults == null ? Collections.emptyMap() : defaults);
+            if (isCacheableLookup(fieldType, paramTypes)) {
+                if (paramTypeKey == null) {
+                    derived.put(fieldType, result);
+                } else {
+                    derived.put(paramTypeKey, result);
+                }
             }
         }
 
@@ -633,13 +744,14 @@ public class StructureModifier<T> {
             EquivalentConverter<V> converter
     ) {
         StructureModifier<V> result = new StructureModifier<>();
+        // the cache of the new modifier is created when it is first needed
         result.initialize(
                 this.targetType,
                 fieldType,
                 filtered,
                 defaults,
                 converter,
-                new HashMap<>());
+                null);
         return result;
     }
 
@@ -655,19 +767,6 @@ public class StructureModifier<T> {
         // Create a new instance
         copy.initialize(this);
         copy.target = target;
-        return copy;
-    }
-
-    /**
-     * Retrieves a structure modifier with the same type and target, but using a new object converter.
-     *
-     * @param converter - the object converter to use.
-     * @return Structure modifier with the new converter.
-     */
-    @SuppressWarnings("unchecked")
-    private <V> StructureModifier<V> withConverter(EquivalentConverter<V> converter) {
-        StructureModifier<V> copy = (StructureModifier<V>) this.withTarget(this.target);
-        copy.setConverter(converter);
         return copy;
     }
 
