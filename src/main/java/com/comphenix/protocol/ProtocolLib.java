@@ -88,7 +88,7 @@ public class ProtocolLib extends JavaPlugin {
     static final long MILLI_PER_SECOND = TimeUnit.SECONDS.toMillis(1);
 
     private static final int ASYNC_MANAGER_DELAY = 1;
-    private static final String PERMISSION_INFO = "protocol.info";
+    private static final String PERMISSION_INFO = "protocol.info.notifications";
 
     // these fields are only existing once, we can make them static
     private static Logger logger;
@@ -186,7 +186,7 @@ public class ProtocolLib extends JavaPlugin {
 
             // Send logging information to player listeners too
             this.initializeCommands();
-            this.setupBroadcastUsers("protocol.info.notifications");
+            this.setupBroadcastUsers(PERMISSION_INFO);
 
         } catch (Exception e) {
             reporter.reportDetailed(this, Report.newBuilder(REPORT_PLUGIN_LOAD_ERROR).error(e).callerParam(protocolManager));
@@ -300,7 +300,10 @@ public class ProtocolLib extends JavaPlugin {
 
                 // a warning logged for every packet would otherwise turn into a chat message for every packet
                 if (ChatWarningLimiter.tryAcquire()) {
-                    ProtocolLib.this.commandPacket.broadcastMessageSilently(record.getMessage(), permission);
+                    String targetPermission = record.getLevel().intValue() >= Level.SEVERE.intValue()
+                            ? DetailedErrorReporter.ERROR_PERMISSION
+                            : permission;
+                    ProtocolLib.this.commandPacket.broadcastMessageSilently(record.getMessage(), targetPermission);
                 }
             }
 
