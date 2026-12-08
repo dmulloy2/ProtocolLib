@@ -3,8 +3,10 @@ package com.comphenix.protocol.wrappers;
 import java.util.concurrent.ThreadLocalRandom;
 
 import com.comphenix.protocol.BukkitInitialization;
+import com.comphenix.protocol.PacketType;
+import com.comphenix.protocol.events.PacketContainer;
+import com.comphenix.protocol.utility.MinecraftReflection;
 
-import net.minecraft.util.Crypt;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -19,6 +21,12 @@ class WrappedSaltedSignatureTest {
 
     @Test
     void testLoginSignature() {
+        Class<?> saltedSignatureClass = MinecraftReflection.getSaltedSignatureClass();
+        if (saltedSignatureClass == null) {
+            assertThrows(UnsupportedOperationException.class, () -> new WrappedSaltedSignature(0L, new byte[0]));
+            return;
+        }
+
         long salt = ThreadLocalRandom.current().nextLong();
         byte[] signature = new byte[512];
         ThreadLocalRandom.current().nextBytes(signature);
@@ -27,14 +35,14 @@ class WrappedSaltedSignatureTest {
         WrappedSaltedSignature loginSignature = new WrappedSaltedSignature(salt, signature);
 
         Object handle = loginSignature.getHandle();
-        Crypt.SaltSignaturePair data = assertInstanceOf(Crypt.SaltSignaturePair.class, handle);
+        assertTrue(saltedSignatureClass.isInstance(handle));
 
-        assertTrue(data.isValid());
-        assertArrayEquals(signature, data.signature());
-        assertEquals(salt, data.salt());
+        assertTrue(loginSignature.isSigned());
+        assertArrayEquals(signature, loginSignature.getSignature());
+        assertEquals(salt, loginSignature.getSalt());
 
         // test key data unwrapping
-        WrappedSaltedSignature unwrapped = BukkitConverters.getWrappedSignatureConverter().getSpecific(data);
+        WrappedSaltedSignature unwrapped = BukkitConverters.getWrappedSignatureConverter().getSpecific(handle);
         assertNotNull(unwrapped);
         assertTrue(unwrapped.isSigned());
         assertEquals(loginSignature.getSalt(), unwrapped.getSalt());
@@ -43,16 +51,24 @@ class WrappedSaltedSignatureTest {
 
         // test key data wrapping
         Object wrappedData = BukkitConverters.getWrappedSignatureConverter().getGeneric(loginSignature);
-        Crypt.SaltSignaturePair wrapped = assertInstanceOf(Crypt.SaltSignaturePair.class, wrappedData);
+        assertTrue(saltedSignatureClass.isInstance(wrappedData));
 
-        assertTrue(wrapped.isValid());
-        assertEquals(loginSignature.getSalt(), wrapped.salt());
-        assertArrayEquals(loginSignature.getSignature(), wrapped.signature());
-        assertArrayEquals(loginSignature.getSaltBytes(), wrapped.saltAsBytes());
+        WrappedSaltedSignature wrappedSignature = BukkitConverters.getWrappedSignatureConverter().getSpecific(wrappedData);
+        assertNotNull(wrappedSignature);
+        assertEquals(loginSignature.getSalt(), wrappedSignature.getSalt());
+        assertArrayEquals(loginSignature.getSignature(), wrappedSignature.getSignature());
+        assertArrayEquals(loginSignature.getSaltBytes(), wrappedSignature.getSaltBytes());
     }
 
     @Test
     void testSignedMessageWithoutSignature() {
+        Class<?> saltedSignatureClass = MinecraftReflection.getSaltedSignatureClass();
+        if (saltedSignatureClass == null) {
+            assertEquals(0, new PacketContainer(PacketType.Play.Server.CHAT).getSignatures().size());
+            assertEquals(0, new PacketContainer(PacketType.Login.Server.ENCRYPTION_BEGIN).getLoginSignatures().size());
+            return;
+        }
+
         long salt = ThreadLocalRandom.current().nextLong();
         byte[] signature = {};
 
@@ -60,14 +76,14 @@ class WrappedSaltedSignatureTest {
         WrappedSaltedSignature loginSignature = new WrappedSaltedSignature(salt, signature);
 
         Object handle = loginSignature.getHandle();
-        Crypt.SaltSignaturePair data = assertInstanceOf(Crypt.SaltSignaturePair.class, handle);
+        assertTrue(saltedSignatureClass.isInstance(handle));
 
-        assertFalse(data.isValid());
-        assertArrayEquals(signature, data.signature());
-        assertEquals(salt, data.salt());
+        assertFalse(loginSignature.isSigned());
+        assertArrayEquals(signature, loginSignature.getSignature());
+        assertEquals(salt, loginSignature.getSalt());
 
         // test key data unwrapping
-        WrappedSaltedSignature unwrapped = BukkitConverters.getWrappedSignatureConverter().getSpecific(data);
+        WrappedSaltedSignature unwrapped = BukkitConverters.getWrappedSignatureConverter().getSpecific(handle);
         assertNotNull(unwrapped);
         assertFalse(unwrapped.isSigned());
         assertEquals(loginSignature.getSalt(), unwrapped.getSalt());
@@ -76,11 +92,12 @@ class WrappedSaltedSignatureTest {
 
         // test key data wrapping
         Object wrappedData = BukkitConverters.getWrappedSignatureConverter().getGeneric(loginSignature);
-        Crypt.SaltSignaturePair wrapped = assertInstanceOf(Crypt.SaltSignaturePair.class, wrappedData);
+        assertTrue(saltedSignatureClass.isInstance(wrappedData));
 
-        assertFalse(wrapped.isValid());
-        assertEquals(loginSignature.getSalt(), wrapped.salt());
-        assertArrayEquals(loginSignature.getSignature(), wrapped.signature());
-        assertArrayEquals(loginSignature.getSaltBytes(), wrapped.saltAsBytes());
+        WrappedSaltedSignature wrappedSignature = BukkitConverters.getWrappedSignatureConverter().getSpecific(wrappedData);
+        assertNotNull(wrappedSignature);
+        assertEquals(loginSignature.getSalt(), wrappedSignature.getSalt());
+        assertArrayEquals(loginSignature.getSignature(), wrappedSignature.getSignature());
+        assertArrayEquals(loginSignature.getSaltBytes(), wrappedSignature.getSaltBytes());
     }
 }

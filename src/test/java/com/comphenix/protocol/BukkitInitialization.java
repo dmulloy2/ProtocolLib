@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.stream.Stream;
 
 import com.comphenix.protocol.reflect.accessors.Accessors;
-import com.comphenix.protocol.reflect.accessors.ConstructorAccessor;
 import com.comphenix.protocol.reflect.accessors.FieldAccessor;
 import com.comphenix.protocol.utility.MinecraftReflectionTestUtil;
 
@@ -69,7 +68,6 @@ import org.bukkit.craftbukkit.util.CraftMagicNumbers;
 import org.bukkit.craftbukkit.util.CraftNamespacedKey;
 import org.bukkit.craftbukkit.util.Versioning;
 import org.jetbrains.annotations.NotNull;
-import org.spigotmc.SpigotWorldConfig;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -194,6 +192,8 @@ public class BukkitInitialization {
             PaperRegistryAccess paperRegistryAccess = PaperRegistryAccess.instance();
             GlobalConfiguration globalConfiguration = new GlobalConfiguration();
             globalConfiguration.collisions = globalConfiguration.new Collisions();
+            globalConfiguration.advancements = globalConfiguration.new Advancements();
+            globalConfiguration.advancements.disabled = Collections.emptySet();
             Accessors.getMethodAccessor(
                     GlobalConfiguration.class,
                     "set",
@@ -300,26 +300,15 @@ public class BukkitInitialization {
             });
 
             ServerLevel nmsWorld = mock(ServerLevel.class);
-            SpigotWorldConfig mockWorldConfig = mock(SpigotWorldConfig.class);
-            ConstructorAccessor worldConfigurationConstructor = Accessors.getConstructorAccessor(
+            WorldConfiguration worldConfiguration = (WorldConfiguration) Accessors.getConstructorAccessor(
                     WorldConfiguration.class,
-                    SpigotWorldConfig.class,
-                    Identifier.class);
-            WorldConfiguration worldConfiguration = (WorldConfiguration) worldConfigurationConstructor.invoke(
-                    mockWorldConfig,
-                    Identifier.parse("minecraft:test"));
+                    Identifier.class).invoke(Identifier.parse("minecraft:test"));
             worldConfiguration.entities = worldConfiguration.new Entities();
+            worldConfiguration.entities.activationRange = worldConfiguration.entities.new ActivationRange();
             worldConfiguration.entities.spawning =
                     worldConfiguration.entities.new Spawning();
             worldConfiguration.entities.spawning.despawnTime = new Reference2ObjectOpenHashMap<>();
             when(nmsWorld.paperConfig()).thenReturn(worldConfiguration);
-
-            try {
-                FieldAccessor spigotConfig = Accessors.getFieldAccessor(nmsWorld.getClass().getField("spigotConfig"));
-                spigotConfig.set(nmsWorld, mockWorldConfig);
-            } catch (ReflectiveOperationException ex) {
-                throw new RuntimeException(ex);
-            }
 
             CraftWorld world = mock(CraftWorld.class);
             when(world.getHandle()).thenReturn(nmsWorld);

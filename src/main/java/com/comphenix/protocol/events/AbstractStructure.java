@@ -1159,6 +1159,7 @@ public abstract class AbstractStructure {
 
     /**
      * @return read/writer structure direct access to salted signature data like chat messages
+     *         or an empty modifier since Minecraft 26.4, when this NMS type was removed.
      */
     public StructureModifier<WrappedSaltedSignature> getSignatures() {
         return structureModifier.withType(
