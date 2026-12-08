@@ -1776,7 +1776,16 @@ public final class MinecraftReflection {
         return getMinecraftClass("network.chat.MessageSignature");
     }
 
+    /**
+     * Retrieve the NMS salted signature class, or {@code null} when the type is absent.
+     *
+     * @return the salted signature class, or {@code null} since Minecraft 26.4
+     */
     public static Class<?> getSaltedSignatureClass() {
+        if (MinecraftVersion.v26_4.atOrAbove()) {
+            return null;
+        }
+
         try {
             return getMinecraftClass("SaltedSignature");
         } catch (RuntimeException runtimeException) {
@@ -1922,6 +1931,10 @@ public final class MinecraftReflection {
  
     public static Class<?> getHolderLookupProviderClass() {
         return getMinecraftClass("core.HolderLookup$a" /* Spigot Mappings */, "core.HolderLookup$Provider" /* Mojang Mappings */);
+    }
+
+    public static Class<?> getHolderGetterProviderClass() {
+        return getMinecraftClass("core.HolderGetter$a" /* Spigot Mappings */, "core.HolderGetter$Provider" /* Mojang Mappings */);
     }
 
     public static Class<?> getRegistryAccessClass() {

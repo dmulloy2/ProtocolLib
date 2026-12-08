@@ -324,7 +324,10 @@ public class WrappedServerPing implements ClonableWrapper {
      * @return The current object.
      */
     public WrappedServerPing deepClone() {
-        WrappedServerPing copy = new WrappedServerPing();
+        // Record-backed pings return a fresh handle, including fields without public accessors.
+        WrappedServerPing copy = MinecraftVersion.FEATURE_PREVIEW_2.atOrAbove()
+                ? new WrappedServerPing(getHandle())
+                : new WrappedServerPing();
         WrappedChatComponent motd = getMotD();
 
         copy.setPlayers(getPlayers());

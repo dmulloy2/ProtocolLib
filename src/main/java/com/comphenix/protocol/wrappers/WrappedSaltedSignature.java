@@ -8,7 +8,7 @@ import com.google.common.primitives.Longs;
 
 /**
  * Wrapper representing the signature data associated to signed data by the player. This includes signed chat messages
- * and login encryption acknowledgments.
+ * and login encryption acknowledgments. Salted signature objects are unavailable since Minecraft 26.4.
  */
 public class WrappedSaltedSignature extends AbstractWrapper {
 
@@ -22,7 +22,7 @@ public class WrappedSaltedSignature extends AbstractWrapper {
      * @param handle NMS Signature object
      */
     public WrappedSaltedSignature(Object handle) {
-        super(MinecraftReflection.getSaltedSignatureClass());
+        super(requireHandleType());
 
         this.setHandle(handle);
         this.modifier = StructureModifier.forClass(MinecraftReflection.getSaltedSignatureClass()).withTarget(handle);
@@ -34,7 +34,7 @@ public class WrappedSaltedSignature extends AbstractWrapper {
      * @param signature binary cryptographic signature
      */
     public WrappedSaltedSignature(long salt, byte[] signature) {
-        super(MinecraftReflection.getSaltedSignatureClass());
+        super(requireHandleType());
 
         if (CONSTRUCTOR == null) {
             CONSTRUCTOR = Accessors.getConstructorAccessor(
@@ -44,6 +44,14 @@ public class WrappedSaltedSignature extends AbstractWrapper {
 
         this.setHandle(CONSTRUCTOR.invoke(salt, signature));
         this.modifier = StructureModifier.forClass(MinecraftReflection.getSaltedSignatureClass()).withTarget(this.handle);
+    }
+
+    private static Class<?> requireHandleType() {
+        Class<?> handleType = MinecraftReflection.getSaltedSignatureClass();
+        if (handleType == null) {
+            throw new UnsupportedOperationException("Salted signatures are not available in Minecraft 26.4 and newer");
+        }
+        return handleType;
     }
 
     /**

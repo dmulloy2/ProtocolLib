@@ -187,6 +187,7 @@ public abstract class EnumWrappers {
         DROP_ALL_ITEMS,
         DROP_ITEM,
         RELEASE_USE_ITEM,
+        CANCEL_USE_ITEM,
         SWAP_HELD_ITEMS("SWAP_ITEM_WITH_OFFHAND"),
         STAB,
         CHANGE_DESTROY_DIRECTION;

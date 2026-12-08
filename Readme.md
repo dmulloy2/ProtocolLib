@@ -26,7 +26,10 @@ lead to more subtle bugs.
 ProtocolLib is built with [Gradle](https://gradle.org/). If you have it installed, just run
 `./gradlew build` in the root project folder. Other gradle targets you may be interested in 
 include `clean`, `test`, and `shadowJar`. `shadowJar` will create a jar with all dependencies
-(ByteBuddy) included for both Paper and Spigot.
+(ByteBuddy) included for Paper. Builds and development releases are Paper-only by default.
+
+To also build the Spigot compatibility artifact, use `./gradlew -PincludeSpigot=true build shadowJar`. This requires the
+Spigot server artifact for the configured Minecraft version; see the [contributing guide](.github/CONTRIBUTING.md).
 
 ### A new API
 

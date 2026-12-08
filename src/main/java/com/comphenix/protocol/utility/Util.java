@@ -21,7 +21,8 @@ package com.comphenix.protocol.utility;
  */
 public final class Util {
 
-    private static final boolean SPIGOT = classExists("org.spigotmc.SpigotConfig");
+    private static final boolean SPIGOT = classExists("org.spigotmc.SpigotConfig")
+            || classExists("io.papermc.paper.configuration.GlobalConfiguration");
     private static final boolean FOLIA = classExists("io.papermc.paper.threadedregions.RegionizedServer");
 
     public static boolean classExists(String className) {
@@ -34,8 +35,8 @@ public final class Util {
     }
 
     /**
-     * Whether this server is running Spigot or a Spigot fork. This works by checking if the SpigotConfig exists, which
-     * should be true of all forks.
+     * Whether this server is running Spigot or a Spigot fork. This checks for Spigot's configuration class or Paper's
+     * global configuration class, as recent Paper versions no longer include SpigotConfig.
      *
      * @return True if it is, false if not.
      */
