@@ -27,6 +27,4 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ProtocolLib
-          path: |
-            build/libs/ProtocolLib.jar
-            build/libs/ProtocolLib-Spigot.jar
+          path: build/libs/ProtocolLib.jar
