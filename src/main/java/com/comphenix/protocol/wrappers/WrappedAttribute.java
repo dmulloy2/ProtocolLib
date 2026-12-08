@@ -374,7 +374,7 @@ public final class WrappedAttribute extends AbstractWrapper {
                 baseValue = template.getBaseValue();
                 attributeKey = template.getAttributeKey();
                 packet = template.getParentPacket();
-                modifiers = template.getModifiers();
+                modifiers = new HashSet<>(template.getModifiers());
             }
         }
 
@@ -412,7 +412,7 @@ public final class WrappedAttribute extends AbstractWrapper {
          */
         public Builder modifiers(Collection<WrappedAttributeModifier> modifiers) {
             Preconditions.checkNotNull(modifiers, "modifiers cannot be NULL - use an empty list instead.");
-            this.modifiers.addAll(modifiers);
+            this.modifiers = new HashSet<>(modifiers);
             return this;
         }
 
