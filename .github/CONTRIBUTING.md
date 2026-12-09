@@ -8,18 +8,28 @@ development, so keep changes focused and preserve existing behavior unless a bre
 
 Use the Gradle wrapper from the repository root. The root project builds the platform-neutral library published to
 Maven. The `paper` module compiles and tests it against Paper's development bundle and produces the primary plugin,
-`build/libs/ProtocolLib.jar`. The `spigot` compatibility module produces `build/libs/ProtocolLib-Spigot.jar`.
+`build/libs/ProtocolLib.jar`. Default builds include only Paper, so an unavailable Spigot server artifact does not block
+development. The core compiles against the Spigot API and explicitly declared Mojang libraries, without the Spigot server.
 
 ```shell
 ./gradlew test
 ./gradlew build shadowJar
 ```
 
-`shadowJar` builds both plugin distributions with the required Byte Buddy classes included. Neither platform provider
-nor plugin descriptor is included in the Maven core artifact.
+`shadowJar` builds the Paper plugin with the required Byte Buddy classes included. Neither platform provider nor plugin
+descriptor is included in the Maven core artifact.
+
+To also build and test the `spigot` compatibility module and produce `build/libs/ProtocolLib-Spigot.jar`, opt in:
+
+```shell
+./gradlew -PincludeSpigot=true build shadowJar
+```
+
+This requires a resolvable `org.spigotmc:spigot` server artifact for `mcVersion`, for example installed in the local Maven
+repository using Spigot BuildTools. CI and development releases build and publish only the Paper plugin by default.
 
 ProtocolLib uses the Java 25 toolchain to compile against the current server, but production classes target Java 17 for
-compatibility with older supported servers.
+compatibility with older supported servers. Run Gradle itself with Java 25 as well by setting `JAVA_HOME` accordingly.
 
 ## Updating ProtocolLib for a Minecraft Release
 
@@ -32,6 +42,7 @@ server classes. The server packet classes and codecs are authoritative when docu
 - Add the release to `MinecraftVersion` and update `MinecraftVersion.LATEST`.
 - Update `ProtocolLibrary.MAXIMUM_MINECRAFT_VERSION` and `ProtocolLibrary.MINECRAFT_LAST_RELEASE_DATE`.
 - Update `MinecraftProtocolVersion` if the release changed the protocol number.
+- Align the core's compile-only Mojang dependency versions with the libraries in the Paper development bundle.
 
 ### 2. Reconcile packet types
 

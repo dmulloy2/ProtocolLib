@@ -1,7 +1,10 @@
 package com.comphenix.protocol.injector.netty.channel;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.util.List;
+import java.util.Map;
 
 import com.comphenix.protocol.BukkitInitialization;
 import com.comphenix.protocol.PacketType;
@@ -14,12 +17,15 @@ import com.comphenix.protocol.events.PacketContainer;
 import com.comphenix.protocol.events.PacketEvent;
 import com.comphenix.protocol.events.PacketPostListener;
 import com.comphenix.protocol.injector.ListenerManager;
+import com.comphenix.protocol.injector.temporary.TemporaryPlayerFactory;
 import com.comphenix.protocol.scheduler.ProtocolScheduler;
+import com.comphenix.protocol.utility.MinecraftFields;
 
 import io.netty.channel.Channel;
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.network.protocol.Packet;
 import org.bukkit.Bukkit;
+import org.bukkit.entity.Player;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -31,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
@@ -162,6 +169,72 @@ public class NettyChannelInjectorTest {
         verify(listenerManager, times(1)).invokeOutboundPacketListeners(any());
     }
 
+    @Test
+    public void testGetPlayerMatchesOnlySameNetworkManager() throws Exception {
+        Player temporaryPlayer = TemporaryPlayerFactory.createTemporaryPlayer();
+        FakeNetworkManager ownManager = new FakeNetworkManager();
+        FakeNetworkManager otherManager = new FakeNetworkManager();
+        InjectionFactory factory = mock(InjectionFactory.class);
+
+        NettyChannelInjector injector;
+        try (MockedConstruction<PacketListenerInvoker> ignored = mockConstruction(PacketListenerInvoker.class)) {
+            injector = new NettyChannelInjector(temporaryPlayer, ownManager, new EmbeddedChannel(),
+                    mock(ListenerManager.class), factory, mock(ErrorReporter.class));
+        }
+        Field playerNameField = NettyChannelInjector.class.getDeclaredField("playerName");
+        playerNameField.setAccessible(true);
+        playerNameField.set(injector, "Alex");
+
+        Player otherPlayer = mock(Player.class);
+        Player matchingPlayer = mock(Player.class);
+
+        // non-NMS mock player should not throw and should not match
+        when(Bukkit.getServer().getPlayerExact("Alex")).thenReturn(otherPlayer);
+        assertSame(temporaryPlayer, injector.getPlayer());
+        verify(factory, never()).cacheInjector(any(Player.class), any());
+
+        try (MockedStatic<MinecraftFields> fields = mockStatic(MinecraftFields.class)) {
+            // another player with the same name but a different connection must not be attached
+            fields.when(() -> MinecraftFields.getNetworkManager(otherPlayer)).thenReturn(otherManager);
+            assertSame(temporaryPlayer, injector.getPlayer());
+            verify(factory, never()).cacheInjector(any(Player.class), any());
+
+            // once the real player owns this connection, getPlayer() resolves and caches it
+            when(Bukkit.getServer().getPlayerExact("Alex")).thenReturn(matchingPlayer);
+            fields.when(() -> MinecraftFields.getNetworkManager(matchingPlayer)).thenReturn(ownManager);
+            assertSame(matchingPlayer, injector.getPlayer());
+            verify(factory).cacheInjector(matchingPlayer, injector);
+        } finally {
+            when(Bukkit.getServer().getPlayerExact("Alex")).thenReturn(null);
+        }
+    }
+
+    @Test
+    public void testChannelAccessorDoesNotCacheForeignClassLoader() throws Exception {
+        ClassLoader foreignLoader = new ClassLoader(NettyChannelInjectorTest.class.getClassLoader()) {
+            @Override
+            protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+                if (!name.equals(ForeignNetworkManager.class.getName())) {
+                    return super.loadClass(name, resolve);
+                }
+                try (InputStream input = getParent().getResourceAsStream(name.replace('.', '/') + ".class")) {
+                    byte[] bytes = input.readAllBytes();
+                    return defineClass(name, bytes, 0, bytes.length);
+                } catch (IOException e) {
+                    throw new ClassNotFoundException(name, e);
+                }
+            }
+        };
+
+        Class<?> foreignClass = foreignLoader.loadClass(ForeignNetworkManager.class.getName());
+        assertNotNull(NettyChannelInjector.getChannelAccessor(foreignClass));
+
+        Field cacheField = NettyChannelInjector.class.getDeclaredField("CHANNEL_ACCESSORS");
+        cacheField.setAccessible(true);
+        Map<?, ?> cache = (Map<?, ?>) cacheField.get(null);
+        assertFalse(cache.containsKey(foreignClass));
+    }
+
     private static NettyChannelInjector createInjector(ListenerManager listenerManager) throws Exception {
         // the real Connection can't be loaded in tests, so the injector gets a stand-in and a mocked invoker
         NettyChannelInjector injector;
@@ -206,5 +279,10 @@ public class NettyChannelInjectorTest {
         PacketContainer bundle = new PacketContainer(PacketType.Play.Server.BUNDLE);
         bundle.getPacketBundles().write(0, List.of(packets));
         return bundle;
+    }
+
+    @SuppressWarnings("unused")
+    private static final class ForeignNetworkManager {
+        private Channel channel;
     }
 }

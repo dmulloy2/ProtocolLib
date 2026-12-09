@@ -1,8 +1,15 @@
 package com.comphenix.protocol.reflect.instances;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.comphenix.protocol.BukkitInitialization;
 import com.comphenix.protocol.PacketType;
@@ -253,6 +260,68 @@ public class InstanceCreatorParametersTest {
         public FailingLast(Runnable value) {
             failures++;
             throw new IllegalStateException("no runnable");
+        }
+    }
+
+    @Test
+    public void testConcurrentFirstInitializationDoesNotRace() throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(8);
+        try {
+            for (int round = 0; round < 30; round++) {
+                InstanceCreator creator = InstanceCreator.forClass(MultiCandidate.class);
+                CountDownLatch start = new CountDownLatch(1);
+                List<Future<Object>> futures = new ArrayList<>();
+                for (int thread = 0; thread < 8; thread++) {
+                    futures.add(pool.submit(() -> {
+                        start.await();
+                        return creator.get();
+                    }));
+                }
+                start.countDown();
+                for (Future<Object> future : futures) {
+                    MultiCandidate created = (MultiCandidate) future.get(30, TimeUnit.SECONDS);
+                    assertNotNull(created);
+                    assertEquals("", created.value);
+                }
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    public void testEqualRankConstructorsDoNotInvokeTies() {
+        TiedConstructors.invocations.set(0);
+        InstanceCreator creator = InstanceCreator.forClass(TiedConstructors.class);
+        assertNotNull(creator.get());
+        assertEquals(1, TiedConstructors.invocations.get());
+    }
+
+    public static final class MultiCandidate {
+        public final String value;
+
+        public MultiCandidate(String a, int b) {
+            this.value = a;
+        }
+
+        public MultiCandidate(Runnable missing) {
+            this.value = "missing";
+        }
+
+        public MultiCandidate(String value) {
+            this.value = value;
+        }
+    }
+
+    public static final class TiedConstructors {
+        static final AtomicInteger invocations = new AtomicInteger();
+
+        public TiedConstructors(String value) {
+            invocations.incrementAndGet();
+        }
+
+        public TiedConstructors(int value) {
+            invocations.incrementAndGet();
         }
     }
 }

@@ -12,6 +12,7 @@ import com.comphenix.protocol.reflect.StructureModifier;
 import com.comphenix.protocol.reflect.accessors.Accessors;
 import com.comphenix.protocol.reflect.accessors.ConstructorAccessor;
 import com.comphenix.protocol.utility.MinecraftReflection;
+import com.comphenix.protocol.utility.MinecraftVersion;
 
 import com.google.common.base.Preconditions;
 
@@ -75,7 +76,9 @@ public final class WrappedVecDelta extends AbstractWrapper {
         Preconditions.checkState(linearClass != null && STEPPED_CLASS != null, "Unable to find VecDelta implementations");
 
         LINEAR_CONSTRUCTOR = Accessors.getConstructorAccessor(linearClass, short.class, short.class, short.class);
-        STEPPED_CONSTRUCTOR = Accessors.getConstructorAccessor(STEPPED_CLASS, List.class);
+        STEPPED_CONSTRUCTOR = MinecraftVersion.v26_4.atOrAbove()
+                ? Accessors.getConstructorAccessor(STEPPED_CLASS, List.class, boolean.class)
+                : Accessors.getConstructorAccessor(STEPPED_CLASS, List.class);
         STEP_CONSTRUCTOR = Accessors.getConstructorAccessor(stepClass, short.class, short.class, short.class, int.class);
 
         LINEAR_MODIFIER = new StructureModifier<>(linearClass);
@@ -125,7 +128,11 @@ public final class WrappedVecDelta extends AbstractWrapper {
             handles.add(STEP_CONSTRUCTOR.invoke(step.getDeltaX(), step.getDeltaY(), step.getDeltaZ(), step.getTicks()));
         }
 
-        return new WrappedVecDelta(STEPPED_CONSTRUCTOR.invoke(Collections.unmodifiableList(handles)));
+        List<Object> immutableHandles = Collections.unmodifiableList(handles);
+        Object delta = MinecraftVersion.v26_4.atOrAbove()
+                ? STEPPED_CONSTRUCTOR.invoke(immutableHandles, false)
+                : STEPPED_CONSTRUCTOR.invoke(immutableHandles);
+        return new WrappedVecDelta(delta);
     }
 
     public boolean isStepped() {

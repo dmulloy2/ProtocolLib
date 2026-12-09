@@ -54,7 +54,7 @@ public class DefaultInstances implements InstanceProvider {
     /**
      * The maximum height of the heirarchy of creates types. Used to prevent cycles.
      */
-    private int maximumRecursion = 20;
+    private volatile int maximumRecursion = 20;
     
     /**
      * Ordered list of instance provider, from highest priority to lowest.
@@ -64,7 +64,7 @@ public class DefaultInstances implements InstanceProvider {
     /**
      * Whether or not the constructor must be non-null.
      */
-    private boolean nonNull;
+    private volatile boolean nonNull;
 
     /**
      * The constructor that the search for the default value of each type chose with the registered providers. The

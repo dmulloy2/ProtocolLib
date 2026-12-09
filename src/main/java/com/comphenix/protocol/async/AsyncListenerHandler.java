@@ -459,8 +459,9 @@ public class AsyncListenerHandler {
                         break;
                     }
 
-                    // Check time here, ensuring that we at least process one packet
-                    if (System.nanoTime() >= stopTime)
+                    // Check time here, ensuring that we at least process one packet. Subtract to stay correct across
+                    // System.nanoTime() wraparound.
+                    if (System.nanoTime() - stopTime >= 0)
                         break;
                 }
             }, tickDelay, tickDelay);

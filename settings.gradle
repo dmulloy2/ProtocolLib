@@ -4,4 +4,8 @@
 
 rootProject.name = 'ProtocolLib'
 
-include 'paper', 'spigot'
+include 'paper'
+
+if (providers.gradleProperty('includeSpigot').getOrElse('false').toBoolean()) {
+    include 'spigot'
+}

@@ -9,7 +9,8 @@ import java.nio.FloatBuffer;
 import java.util.Collection;
 import java.util.Map;
 import java.util.Optional;
-import java.util.WeakHashMap;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 import com.comphenix.protocol.reflect.accessors.Accessors;
@@ -17,24 +18,20 @@ import com.comphenix.protocol.reflect.accessors.ConstructorAccessor;
 import com.comphenix.protocol.reflect.accessors.MethodAccessor;
 
 public final class InstanceCreator implements Supplier<Object> {
-    private static Map<Class<?>, Object> BANNED_PARAMETERS = new WeakHashMap<>();
+    private static final Set<Class<?>> BANNED_PARAMETERS = ConcurrentHashMap.newKeySet();
 
     static {
         try {
-            BANNED_PARAMETERS.put(ByteBuffer.class, true);
-            BANNED_PARAMETERS.put(FloatBuffer.class, true);
+            BANNED_PARAMETERS.add(ByteBuffer.class);
+            BANNED_PARAMETERS.add(FloatBuffer.class);
         } catch (Throwable ignored) {
         }
     }
 
-    private ConstructorAccessor constructor = null;
-    private MethodAccessor factoryMethod = null;
-    private Class<?>[] paramTypes = null;
-    private boolean failed = false;
-
-    // How every parameter of the chosen constructor or factory method receives its value. Set once the choice is
-    // made, after the fields above, and made again when the settings of DefaultInstances.DEFAULT change.
+    // Published atomically once a constructor or factory method is chosen, and refreshed when the settings of
+    // DefaultInstances.DEFAULT change.
     private volatile ParamPlan paramPlan = null;
+    private volatile boolean failed = false;
 
     private final Class<?> type;
 
@@ -80,16 +77,24 @@ public final class InstanceCreator implements Supplier<Object> {
     }
 
     /**
-     * The value of every parameter of the chosen constructor or factory method: NULL, a value that every instance
-     * receives, or a FreshValue for a value that is created for every instance. It holds as long as the settings of
+     * The chosen constructor or factory method together with the value of every parameter: NULL, a value that every
+     * instance receives, or a FreshValue for a value that is created for every instance. Published together so readers
+     * never observe a constructor paired with parameters from another candidate. Holds as long as the settings of
      * DefaultInstances.DEFAULT stay as they were in the given revision, since the default values depend on them.
      */
     private static final class ParamPlan {
 
+        private final ConstructorAccessor constructor;
+        private final MethodAccessor factoryMethod;
+        private final Class<?>[] paramTypes;
         private final Object[] values;
         private final int revision;
 
-        private ParamPlan(Object[] values, int revision) {
+        private ParamPlan(ConstructorAccessor constructor, MethodAccessor factoryMethod, Class<?>[] paramTypes,
+                Object[] values, int revision) {
+            this.constructor = constructor;
+            this.factoryMethod = factoryMethod;
+            this.paramTypes = paramTypes;
             this.values = values;
             this.revision = revision;
         }
@@ -165,7 +170,7 @@ public final class InstanceCreator implements Supplier<Object> {
 
     private boolean containsBannedParameter(Class<?>[] paramTypes) {
         for (Class<?> paramType : paramTypes) {
-            if (BANNED_PARAMETERS.containsKey(paramType)) {
+            if (BANNED_PARAMETERS.contains(paramType)) {
                 return true;
             }
         }
@@ -176,36 +181,45 @@ public final class InstanceCreator implements Supplier<Object> {
     public Object get() {
         ParamPlan plan = this.paramPlan;
         if (plan != null) {
-            // the constructor or factory method was chosen
-            Object[] params;
-            int revision = DefaultInstances.DEFAULT.getRevision();
-            if (plan.revision == revision) {
-                params = createParams(plan.values);
-            } else {
-                // the settings of DEFAULT changed, and so may have the default values
-                params = createParams(paramTypes);
-                this.paramPlan = new ParamPlan(planParams(paramTypes, params), revision);
-            }
-            return constructor != null ? constructor.invoke(params) : factoryMethod.invoke(null, params);
+            return invokeWithPlan(plan);
         }
 
-        Object[] params = paramTypes != null ? createParams(paramTypes) : null;
-
-        if (constructor != null) {
-            return constructor.invoke(params);
+        if (this.failed) {
+            return null;
         }
 
-        if (factoryMethod != null) {
-            return factoryMethod.invoke(null, params);
+        return initializeAndGet();
+    }
+
+    private Object invokeWithPlan(ParamPlan plan) {
+        Object[] params;
+        int revision = DefaultInstances.DEFAULT.getRevision();
+        if (plan.revision == revision) {
+            params = createParams(plan.values);
+        } else {
+            // the settings of DEFAULT changed, and so may have the default values
+            params = createParams(plan.paramTypes);
+            this.paramPlan = new ParamPlan(plan.constructor, plan.factoryMethod, plan.paramTypes,
+                    planParams(plan.paramTypes, params), revision);
+        }
+        return plan.constructor != null ? plan.constructor.invoke(params) : plan.factoryMethod.invoke(null, params);
+    }
+
+    private synchronized Object initializeAndGet() {
+        ParamPlan plan = this.paramPlan;
+        if (plan != null) {
+            return invokeWithPlan(plan);
         }
 
-        if (failed) {
+        if (this.failed) {
             return null;
         }
 
         // read before any default value is created, so that a change of the settings during the choice is noticed
         int revision = DefaultInstances.DEFAULT.getRevision();
         Object result = null;
+        ConstructorAccessor chosenConstructor = null;
+        Class<?>[] chosenParamTypes = null;
         Object[] chosenParams = null;
         int minCount = Integer.MAX_VALUE;
         int bestRank = -1;
@@ -225,27 +239,29 @@ public final class InstanceCreator implements Supplier<Object> {
             // The JVM lists constructors in an unspecified order that can differ between runs. Among those with the
             // fewest parameters, keep the one whose default values rank best.
             int testRank = rank(testParams);
-            if (paramTypes.length == minCount && testRank < bestRank) {
+            if (paramTypes.length == minCount && testRank <= bestRank) {
                 continue;
             }
 
             try {
                 ConstructorAccessor testAccessor = Accessors.getConstructorAccessor(testCtor);
                 result = testAccessor.invoke(testParams);
+                chosenConstructor = testAccessor;
+                chosenParamTypes = paramTypes;
                 chosenParams = testParams;
                 minCount = paramTypes.length;
                 bestRank = testRank;
-                this.constructor = testAccessor;
-                this.paramTypes = paramTypes;
             } catch (Exception ignored) {
             }
         }
 
         if (result != null) {
-            this.paramPlan = new ParamPlan(planParams(this.paramTypes, chosenParams), revision);
+            this.paramPlan = new ParamPlan(chosenConstructor, null, chosenParamTypes,
+                    planParams(chosenParamTypes, chosenParams), revision);
             return result;
         }
 
+        MethodAccessor chosenFactory = null;
         minCount = Integer.MAX_VALUE;
         bestRank = -1;
 
@@ -272,7 +288,7 @@ public final class InstanceCreator implements Supplier<Object> {
 
             // same preference as for the constructors
             int testRank = rank(testParams);
-            if (paramTypes.length == minCount && testRank < bestRank) {
+            if (paramTypes.length == minCount && testRank <= bestRank) {
                 continue;
             }
 
@@ -286,11 +302,11 @@ public final class InstanceCreator implements Supplier<Object> {
                 }
 
                 result = testResult;
+                chosenFactory = testAccessor;
+                chosenParamTypes = paramTypes;
                 chosenParams = testParams;
                 minCount = paramTypes.length;
                 bestRank = testRank;
-                this.factoryMethod = testAccessor;
-                this.paramTypes = paramTypes;
             } catch (Exception ignored) {
             }
         }
@@ -298,7 +314,8 @@ public final class InstanceCreator implements Supplier<Object> {
         if (result == null) {
             this.failed = true;
         } else {
-            this.paramPlan = new ParamPlan(planParams(this.paramTypes, chosenParams), revision);
+            this.paramPlan = new ParamPlan(null, chosenFactory, chosenParamTypes,
+                    planParams(chosenParamTypes, chosenParams), revision);
         }
 
         return result;

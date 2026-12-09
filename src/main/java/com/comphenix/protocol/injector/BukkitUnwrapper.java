@@ -31,6 +31,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.Collection;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
@@ -222,18 +223,35 @@ public class BukkitUnwrapper implements Unwrapper {
     private Unwrapper getProxyUnwrapper(final Class<?> type) {
         try {
             if (Player.class.isAssignableFrom(type)) {
-                final Method getHandle = MinecraftReflection.getCraftPlayerClass().getMethod("getHandle");
+                final Class<?> craftPlayerClass = MinecraftReflection.getCraftPlayerClass();
+                final Method getHandle = craftPlayerClass.getMethod("getHandle");
 
                 Unwrapper unwrapper = wrapped -> {
+                    Player player = (Player) wrapped;
+                    Player delegate = null;
                     try {
-                        return getHandle.invoke(((Player) wrapped).getPlayer());
-                    } catch (Throwable ex) {
+                        delegate = player.getPlayer();
+                    } catch (RuntimeException ignored) {
+                    }
+                    if (craftPlayerClass.isInstance(delegate)) {
                         try {
-                            return getHandle.invoke(Bukkit.getPlayer(((Player) wrapped).getUniqueId()));
-                        } catch (ReflectiveOperationException ex1) {
+                            return getHandle.invoke(delegate);
+                        } catch (ReflectiveOperationException ex) {
                             throw new RuntimeException("Failed to unwrap proxy " + wrapped, ex);
                         }
                     }
+
+                    UUID uniqueId = player.getUniqueId();
+                    Player online = uniqueId != null ? Bukkit.getPlayer(uniqueId) : null;
+                    if (craftPlayerClass.isInstance(online)) {
+                        try {
+                            return getHandle.invoke(online);
+                        } catch (ReflectiveOperationException ex) {
+                            throw new RuntimeException("Failed to unwrap proxy " + wrapped, ex);
+                        }
+                    }
+
+                    return null;
                 };
 
                 UNWRAPPER_CACHE.put(type, unwrapper);

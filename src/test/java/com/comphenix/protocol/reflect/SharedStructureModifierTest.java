@@ -13,15 +13,18 @@ import java.util.concurrent.TimeUnit;
 
 import com.comphenix.protocol.BukkitInitialization;
 import com.comphenix.protocol.events.InternalStructure;
+import com.comphenix.protocol.utility.Util;
 
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 public class SharedStructureModifierTest {
 
@@ -94,6 +97,17 @@ public class SharedStructureModifierTest {
 
         // classes that live as long as ProtocolLib stay shared
         assertSame(StructureModifier.forClass(Sample.class), StructureModifier.forClass(Sample.class));
+    }
+
+    @Test
+    public void testNullTypeHandling() {
+        assertFalse(Util.isLoadedByProtocolLibOrParent(null));
+        assertThrows(IllegalArgumentException.class, () -> StructureModifier.forClass(null));
+
+        // optional NMS types can resolve to null on older versions and may be passed as type parameters
+        StructureModifier<Object> modifier = StructureModifier.forClass(Sample.class)
+                .withParamType(List.class, null, (Class<?>) null);
+        assertEquals(0, modifier.size());
     }
 
     private static WeakReference<ClassLoader> useForeignClass() throws Exception {

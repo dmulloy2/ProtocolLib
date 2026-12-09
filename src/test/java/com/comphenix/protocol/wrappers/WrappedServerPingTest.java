@@ -93,13 +93,36 @@ public class WrappedServerPingTest {
                 ))),
                 Optional.empty(),
                 Optional.empty(),
-                false
+                false,
+                Optional.empty()
         ));
 
         PacketContainer container = PacketContainer.fromPacket(packet);
 
         WrappedServerPing wrappedServerStatus = container.getServerPings().read(0);
         assertEquals(2, wrappedServerStatus.getPlayers().size());
+    }
+
+    @Test
+    public void testContactFieldIsPreserved() {
+        ServerStatus status = new ServerStatus(
+                Component.literal("A Minecraft Server"),
+                Optional.empty(),
+                Optional.empty(),
+                Optional.empty(),
+                false,
+                Optional.of("server contact"));
+
+        WrappedServerPing wrapped = WrappedServerPing.fromHandle(status);
+        ServerStatus roundTrip = (ServerStatus) wrapped.getHandle();
+
+        assertEquals(status.contact(), roundTrip.contact());
+
+        WrappedServerPing clone = wrapped.deepClone();
+        clone.setMotD("Cloned server");
+
+        assertEquals(status.contact(), ((ServerStatus) clone.getHandle()).contact());
+        assertEquals(status.description().getString(), ((ServerStatus) wrapped.getHandle()).description().getString());
     }
 
     @Test

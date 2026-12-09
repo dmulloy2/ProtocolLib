@@ -218,6 +218,10 @@ public class StructureModifier<T> {
      * @return the shared modifier for the class.
      */
     public static StructureModifier<Object> forClass(Class<?> type) {
+        if (type == null) {
+            throw new IllegalArgumentException("Type cannot be NULL.");
+        }
+
         StructureModifier<Object> modifier = SHARED_MODIFIERS.get(type);
         if (modifier == null) {
             // not computeIfAbsent: building a modifier may recursively access this map

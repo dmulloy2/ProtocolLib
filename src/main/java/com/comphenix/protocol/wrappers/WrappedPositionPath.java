@@ -12,6 +12,7 @@ import com.comphenix.protocol.reflect.StructureModifier;
 import com.comphenix.protocol.reflect.accessors.Accessors;
 import com.comphenix.protocol.reflect.accessors.ConstructorAccessor;
 import com.comphenix.protocol.utility.MinecraftReflection;
+import com.comphenix.protocol.utility.MinecraftVersion;
 
 import com.google.common.base.Preconditions;
 import org.bukkit.util.Vector;
@@ -76,7 +77,9 @@ public final class WrappedPositionPath extends AbstractWrapper {
         Preconditions.checkState(linearClass != null && STEPPED_CLASS != null, "Unable to find PositionPath implementations");
 
         LINEAR_CONSTRUCTOR = Accessors.getConstructorAccessor(linearClass, vec3Class);
-        STEPPED_CONSTRUCTOR = Accessors.getConstructorAccessor(STEPPED_CLASS, List.class);
+        STEPPED_CONSTRUCTOR = MinecraftVersion.v26_4.atOrAbove()
+                ? Accessors.getConstructorAccessor(STEPPED_CLASS, List.class, boolean.class)
+                : Accessors.getConstructorAccessor(STEPPED_CLASS, List.class);
         STEP_CONSTRUCTOR = Accessors.getConstructorAccessor(stepClass, vec3Class, int.class);
 
         LINEAR_MODIFIER = new StructureModifier<>(linearClass);
@@ -126,7 +129,11 @@ public final class WrappedPositionPath extends AbstractWrapper {
             handles.add(STEP_CONSTRUCTOR.invoke(vectorConverter.getGeneric(step.getPosition()), step.getTickOffset()));
         }
 
-        return new WrappedPositionPath(STEPPED_CONSTRUCTOR.invoke(Collections.unmodifiableList(handles)));
+        List<Object> immutableHandles = Collections.unmodifiableList(handles);
+        Object path = MinecraftVersion.v26_4.atOrAbove()
+                ? STEPPED_CONSTRUCTOR.invoke(immutableHandles, false)
+                : STEPPED_CONSTRUCTOR.invoke(immutableHandles);
+        return new WrappedPositionPath(path);
     }
 
     public boolean isStepped() {

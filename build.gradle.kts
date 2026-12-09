@@ -1,3 +1,5 @@
+import org.gradle.api.attributes.java.TargetJvmVersion
+
 plugins {
     `java-library`
     `maven-publish`
@@ -14,6 +16,7 @@ val isSnapshot = version.toString().endsWith("-SNAPSHOT")
 val isJitPack = System.getenv("JITPACK")?.equals("true", ignoreCase = true) ?: false
 val commitHash = System.getenv("COMMIT_SHA") ?: ""
 val isCI = commitHash.isNotEmpty()
+val includeSpigot = findProject(":spigot") != null
 
 repositories {
     if (!isCI) {
@@ -43,11 +46,19 @@ repositories {
 dependencies {
     implementation("net.bytebuddy:byte-buddy:1.18.2")
     compileOnly("org.spigotmc:spigot-api:${mcVersion}-R0.1-SNAPSHOT")
-    compileOnly("org.spigotmc:spigot:${mcVersion}-R0.1-SNAPSHOT")
+    compileOnly("com.mojang:authlib:13.0.85")
+    compileOnly("com.mojang:datafixerupper:11.0.22")
+    compileOnly("com.google.code.findbugs:jsr305:3.0.2")
     compileOnly("io.netty:netty-all:4.2.16.Final")
     compileOnly("net.kyori:adventure-text-serializer-gson:4.25.0")
     compileOnly("com.googlecode.json-simple:json-simple:1.1.1")
     compileOnly("commons-lang:commons-lang:2.6")
+}
+
+configurations.compileClasspath {
+    attributes {
+        attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 25)
+    }
 }
 
 java {
@@ -69,7 +80,10 @@ tasks {
     }
 
     check {
-        dependsOn(":paper:check", ":spigot:check")
+        dependsOn(":paper:check")
+        if (includeSpigot) {
+            dependsOn(":spigot:check")
+        }
     }
 
     javadoc {
@@ -84,8 +98,11 @@ tasks {
 
 tasks.register("shadowJar") {
     group = "build"
-    description = "Builds the Paper and Spigot plugin distributions."
-    dependsOn(":paper:shadowJar", ":spigot:shadowJar")
+    description = "Builds the enabled plugin distributions."
+    dependsOn(":paper:shadowJar")
+    if (includeSpigot) {
+        dependsOn(":spigot:shadowJar")
+    }
 }
 
 mavenPublishing {

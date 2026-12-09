@@ -194,11 +194,11 @@ final class ChannelProtocolUtil {
      */
     private static final class Post1_20_5WrappedResolver implements BiFunction<Channel, PacketType.Sender, Object> {
 
-        // lazy initialized when needed
-        private Function<Object, Object> serverProtocolAccessor;
-        private Function<Object, Object> clientProtocolAccessor;
-        private Class<? extends ChannelHandler> encoderClass;
-        private Class<? extends ChannelHandler> decoderClass;
+        // lazy initialized when needed, volatile for thread-safe publication across netty and main threads
+        private volatile Function<Object, Object> serverProtocolAccessor;
+        private volatile Function<Object, Object> clientProtocolAccessor;
+        private volatile Class<? extends ChannelHandler> encoderClass;
+        private volatile Class<? extends ChannelHandler> decoderClass;
 
         @Override
         public Object apply(Channel channel, PacketType.Sender sender) {
@@ -229,27 +229,35 @@ final class ChannelProtocolUtil {
             Object vanillaProtocol = this.getProtocolAccessor(handlerClass, sender).apply(handler);
             PacketType.Protocol protocol = PacketType.Protocol.fromVanilla((Enum<?>) vanillaProtocol);
 
-            CachedProtocol entry = new CachedProtocol(handlerContext, handler, protocol);
-            if (sender == PacketType.Sender.SERVER) {
-                cache.serverBound = entry;
-            } else {
-                cache.clientBound = entry;
+            if (protocol != PacketType.Protocol.UNKNOWN) {
+                CachedProtocol entry = new CachedProtocol(handlerContext, handler, protocol);
+                if (sender == PacketType.Sender.SERVER) {
+                    cache.serverBound = entry;
+                } else {
+                    cache.clientBound = entry;
+                }
             }
             return protocol;
         }
 
         private Function<Object, Object> getProtocolAccessor(Class<?> codecHandler, PacketType.Sender sender) {
             switch (sender) {
-                case SERVER:
-                    if (this.serverProtocolAccessor == null) {
-                        this.serverProtocolAccessor = getProtocolAccessor(codecHandler);
+                case SERVER: {
+                    Function<Object, Object> accessor = this.serverProtocolAccessor;
+                    if (accessor == null) {
+                        accessor = getProtocolAccessor(codecHandler);
+                        this.serverProtocolAccessor = accessor;
                     }
-                    return this.serverProtocolAccessor;
-                case CLIENT:
-                    if (this.clientProtocolAccessor == null) {
-                        this.clientProtocolAccessor = getProtocolAccessor(codecHandler);
+                    return accessor;
+                }
+                case CLIENT: {
+                    Function<Object, Object> accessor = this.clientProtocolAccessor;
+                    if (accessor == null) {
+                        accessor = getProtocolAccessor(codecHandler);
+                        this.clientProtocolAccessor = accessor;
                     }
-                    return this.clientProtocolAccessor;
+                    return accessor;
+                }
                 default:
                     throw new IllegalArgumentException("Illegal packet sender " + sender.name());
             }
@@ -257,18 +265,24 @@ final class ChannelProtocolUtil {
 
         private Class<? extends ChannelHandler> getHandlerClass(PacketType.Sender sender) {
             switch (sender) {
-                case SERVER:
-                    if (this.encoderClass == null) {
-                        this.encoderClass = MinecraftReflection.getMinecraftClass("network.PacketEncoder")
+                case SERVER: {
+                    Class<? extends ChannelHandler> clazz = this.encoderClass;
+                    if (clazz == null) {
+                        clazz = MinecraftReflection.getMinecraftClass("network.PacketEncoder")
                                 .asSubclass(ChannelHandler.class);
+                        this.encoderClass = clazz;
                     }
-                    return this.encoderClass;
-                case CLIENT:
-                    if (this.decoderClass == null) {
-                        this.decoderClass = MinecraftReflection.getMinecraftClass("network.PacketDecoder")
+                    return clazz;
+                }
+                case CLIENT: {
+                    Class<? extends ChannelHandler> clazz = this.decoderClass;
+                    if (clazz == null) {
+                        clazz = MinecraftReflection.getMinecraftClass("network.PacketDecoder")
                                 .asSubclass(ChannelHandler.class);
+                        this.decoderClass = clazz;
                     }
-                    return this.decoderClass;
+                    return clazz;
+                }
                 default:
                     throw new IllegalArgumentException("Illegal packet sender " + sender.name());
             }
