@@ -95,7 +95,7 @@ public class PacketListenerInvoker {
     private static boolean doesPacketListenerDisconnectUseComponent() {
         if (PACKET_LISTENER_DISCONNECT != null) {
             Parameter reason = PACKET_LISTENER_DISCONNECT.getMethod().getParameters()[0];
-            return MinecraftReflection.isIChatBaseComponent(reason.getClass());
+            return MinecraftReflection.isIChatBaseComponent(reason.getType());
         }
         return false;
     }
