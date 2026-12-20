@@ -22,6 +22,8 @@ import com.comphenix.protocol.scheduler.ProtocolScheduler;
 import com.comphenix.protocol.utility.MinecraftFields;
 
 import io.netty.channel.Channel;
+import io.netty.channel.ChannelInboundHandlerAdapter;
+import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.minecraft.network.protocol.Packet;
 import org.bukkit.Bukkit;
@@ -252,6 +254,46 @@ public class NettyChannelInjectorTest {
     private static final class FakeNetworkManager {
 
         private Channel channel;
+    }
+
+    @Test
+    public void testInjectSkipsChannelWithoutMinecraftCodec() {
+        // server side actors such as bots can be given an active channel that never got the vanilla en-/decoder
+        EmbeddedChannel channel = new EmbeddedChannel();
+        FakeNetworkManager networkManager = new FakeNetworkManager();
+        networkManager.channel = channel;
+
+        NettyChannelInjector injector = createInjector(networkManager, channel);
+        injector.inject();
+
+        assertFalse(injector.isInjected());
+        assertSame(channel, networkManager.channel);
+        assertNull(channel.pipeline().get("protocol_lib_inbound_interceptor"));
+        assertNull(channel.pipeline().get("protocol_lib_wire_packet_encoder"));
+    }
+
+    @Test
+    public void testInjectHooksIntoChannelWithMinecraftCodec() {
+        EmbeddedChannel channel = new EmbeddedChannel();
+        channel.pipeline().addLast("decoder", new ChannelInboundHandlerAdapter());
+        channel.pipeline().addLast("encoder", new ChannelOutboundHandlerAdapter());
+        FakeNetworkManager networkManager = new FakeNetworkManager();
+        networkManager.channel = channel;
+
+        NettyChannelInjector injector = createInjector(networkManager, channel);
+        injector.inject();
+
+        assertTrue(injector.isInjected());
+        assertNotSame(channel, networkManager.channel);
+        assertNotNull(channel.pipeline().get("protocol_lib_inbound_interceptor"));
+        assertNotNull(channel.pipeline().get("protocol_lib_wire_packet_encoder"));
+    }
+
+    private static NettyChannelInjector createInjector(FakeNetworkManager networkManager, Channel channel) {
+        try (MockedConstruction<PacketListenerInvoker> ignored = mockConstruction(PacketListenerInvoker.class)) {
+            return new NettyChannelInjector(null, networkManager, channel,
+                    mock(ListenerManager.class), mock(InjectionFactory.class), mock(ErrorReporter.class));
+        }
     }
 
     private static final class SendAction implements Runnable {

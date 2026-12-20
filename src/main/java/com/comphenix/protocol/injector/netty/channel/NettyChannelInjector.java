@@ -206,17 +206,6 @@ public class NettyChannelInjector implements Injector {
             return;
         }
 
-        // wrap channel inside the NetworkMananger to proxy write calls to our
-        // processOutbound method, this way we try to minimize the amount of thread
-        // jumps from event loop to minecraft main thread in order to process packets in
-        // main thread
-        Object networkManangerChannel = this.channelField.get(this.networkManager);
-        if (!LegacyNettyChannelProxy.isChannelProxy(networkManangerChannel)) {
-            EventLoop proxyEventLoop = new NettyEventLoopProxy(this.channel.eventLoop(), this);
-            Channel proxyChannel = LegacyNettyChannelProxy.createChannelProxy(this.channel, proxyEventLoop, this);
-            this.channelField.set(this.networkManager, proxyChannel);
-        }
-
         ChannelPipeline pipeline = this.channel.pipeline();
 
         // since 1.20.5 the en-/decoder is renamed to out-/inbound_config when the
@@ -227,6 +216,23 @@ public class NettyChannelInjector implements Injector {
         String decoderName = pipeline.get("inbound_config") != null
                 ? "inbound_config"
                 : "decoder";
+
+        // players created by plugins on the server (bots for example) can have an active channel
+        // without the minecraft en-/decoder, there is no client behind it to hook into
+        if (pipeline.get(encoderName) == null || pipeline.get(decoderName) == null) {
+            return;
+        }
+
+        // wrap channel inside the NetworkMananger to proxy write calls to our
+        // processOutbound method, this way we try to minimize the amount of thread
+        // jumps from event loop to minecraft main thread in order to process packets in
+        // main thread
+        Object networkManangerChannel = this.channelField.get(this.networkManager);
+        if (!LegacyNettyChannelProxy.isChannelProxy(networkManangerChannel)) {
+            EventLoop proxyEventLoop = new NettyEventLoopProxy(this.channel.eventLoop(), this);
+            Channel proxyChannel = LegacyNettyChannelProxy.createChannelProxy(this.channel, proxyEventLoop, this);
+            this.channelField.set(this.networkManager, proxyChannel);
+        }
 
         // try to add wire packet encoder
         if (pipeline.context(WIRE_PACKET_ENCODER_NAME) == null) {
