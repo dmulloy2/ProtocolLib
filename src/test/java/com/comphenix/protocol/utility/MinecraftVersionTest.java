@@ -54,7 +54,8 @@ class MinecraftVersionTest {
 
     @Test
     void testCurrentProtocol() {
-        assertEquals(SharedConstants.getCurrentVersion().protocolVersion(), MinecraftProtocolVersion.getCurrentVersion());
+        MinecraftVersion serverVersion = new MinecraftVersion(SharedConstants.getCurrentVersion().name());
+        assertEquals(SharedConstants.getCurrentVersion().protocolVersion(), MinecraftProtocolVersion.getVersion(serverVersion));
     }
 
     @Test
