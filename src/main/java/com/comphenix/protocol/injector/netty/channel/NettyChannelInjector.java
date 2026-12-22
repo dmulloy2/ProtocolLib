@@ -689,6 +689,17 @@ public class NettyChannelInjector implements Injector {
     }
 
     /**
+     * Checks if {@link #processOutbound(Object)} finds a packet in the given action. A task that writes a list of
+     * packets or only flushes the channel has none.
+     *
+     * @param action the action scheduled on the event loop.
+     * @return true if the action has a packet.
+     */
+    boolean hasPacket(Object action) {
+        return MinecraftReflection.isPacketClass(this.lookupPacketAccessor(action).get(action));
+    }
+
+    /**
      * Checks if the given message written to the channel proxy must be passed to {@link #processOutbound(Object)}.
      * Used by the channel proxies, kept here so that the netty 4.0 proxy does not need to load the regular one.
      *
@@ -772,8 +783,6 @@ public class NettyChannelInjector implements Injector {
         if (action instanceof Runnable) {
             // easier thing to do - just wrap the runnable in a new one
             return (T) (Runnable) () -> {
-                // notify the outbound handler that the packets are processed
-                this.processedPackets.set(Boolean.TRUE);
                 // execute the action & invoke the post event
                 ((Runnable) action).run();
                 this.networkProcessor.invokePostEvent(event, marker);
@@ -781,8 +790,6 @@ public class NettyChannelInjector implements Injector {
         } else if (action instanceof Callable<?>) {
             // okay this is a bit harder now - we need to wrap the action and return the value of it
             return (T) (Callable<Object>) () -> {
-                // notify the outbound handler that the packets are processed
-                this.processedPackets.set(Boolean.TRUE);
                 // execute the action & invoke the post event
                 Object value = ((Callable<Object>) action).call();
                 this.networkProcessor.invokePostEvent(event, marker);

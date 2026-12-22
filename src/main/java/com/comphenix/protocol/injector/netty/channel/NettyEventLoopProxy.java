@@ -45,14 +45,14 @@ final class NettyEventLoopProxy extends AbstractEventExecutor implements EventLo
     private Runnable proxyRunnable(Runnable original) {
         // execute the proxy and check if we need to do anything
         Runnable proxied = this.injector.processOutbound(original);
-        if (proxied != null && proxied == original) {
-            // was not changed, we need to mark the packet as processed manually
+        if (proxied != null && this.injector.hasPacket(original)) {
+            // the packet is processed now, the channel proxy must not process it again when the action writes it
             return () -> {
                 this.injector.processedPackets.set(Boolean.TRUE);
-                original.run();
+                proxied.run();
             };
         } else {
-            // either the action was not executed, or the proxy will set the packet as processes
+            // either the action is not executed, or the channel proxy has to process the packets that the action writes
             return proxied;
         }
     }
@@ -60,14 +60,14 @@ final class NettyEventLoopProxy extends AbstractEventExecutor implements EventLo
     private <T> Callable<T> proxyCallable(Callable<T> original) {
         // execute the proxy and check if we need to do anything
         Callable<T> proxied = this.injector.processOutbound(original);
-        if (proxied != null && proxied == original) {
-            // was not changed, we need to mark the packet as processed manually
+        if (proxied != null && this.injector.hasPacket(original)) {
+            // the packet is processed now, the channel proxy must not process it again when the action writes it
             return () -> {
                 this.injector.processedPackets.set(Boolean.TRUE);
                 return proxied.call();
             };
         } else {
-            // either the action was not executed, or the proxy will set the packet as processes
+            // either the action is not executed, or the channel proxy has to process the packets that the action writes
             return proxied;
         }
     }
