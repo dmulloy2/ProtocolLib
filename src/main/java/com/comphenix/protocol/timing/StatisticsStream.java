@@ -128,7 +128,7 @@ public class StatisticsStream {
 
         stream.count = (int) n;
         stream.mean = this.mean + delta * (other.count / n);
-        stream.m2 = this.m2 + other.m2 + ((delta * delta) * (this.count * other.count) / n);
+        stream.m2 = this.m2 + other.m2 + ((delta * delta) * ((long) this.count * other.count) / n);
         stream.minimum = Math.min(this.minimum, other.minimum);
         stream.maximum = Math.max(this.maximum, other.maximum);
         return stream;
