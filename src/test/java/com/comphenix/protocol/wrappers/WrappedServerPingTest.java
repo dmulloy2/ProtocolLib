@@ -104,6 +104,46 @@ public class WrappedServerPingTest {
     }
 
     @Test
+    public void testSetPlayers() {
+        WrappedGameProfile player = new WrappedGameProfile(UUID.randomUUID(), "Player1");
+        WrappedGameProfile emptyId = new WrappedGameProfile(new UUID(0, 0), "Hello, this is a test.");
+        WrappedGameProfile emptyName = new WrappedGameProfile(UUID.randomUUID(), "");
+        List<WrappedGameProfile> players = List.of(player, emptyId, emptyName);
+
+        WrappedServerPing serverPing = new WrappedServerPing();
+        serverPing.setPlayers(players);
+
+        PacketContainer packet = new PacketContainer(PacketType.Status.Server.SERVER_INFO);
+        packet.getServerPings().write(0, serverPing);
+
+        ServerStatus status = ((ClientboundStatusResponsePacket) packet.getHandle()).status();
+        assertEquals(List.of(
+                new NameAndId(player.getUUID(), "Player1"),
+                new NameAndId(new UUID(0, 0), "Hello, this is a test."),
+                new NameAndId(emptyName.getUUID(), "")
+        ), status.players().orElseThrow().sample());
+
+        assertEquals(players, packet.getServerPings().read(0).getPlayers());
+        assertEquals(players, WrappedServerPing.fromJson(serverPing.toJson()).getPlayers());
+    }
+
+    @Test
+    public void testDeepClonePreservesPlayers() {
+        WrappedServerPing serverPing = WrappedServerPing.fromHandle(new ServerStatus(
+                Component.literal("A Minecraft Server"),
+                Optional.of(new ServerStatus.Players(20, 1, List.of(new NameAndId(UUID.randomUUID(), "Player1")))),
+                Optional.empty(),
+                Optional.empty(),
+                false,
+                Optional.empty()));
+
+        WrappedServerPing clone = serverPing.deepClone();
+        assertEquals(serverPing.getPlayers(), clone.getPlayers());
+        assertEquals(20, clone.getPlayersMaximum());
+        assertEquals(1, clone.getPlayersOnline());
+    }
+
+    @Test
     public void testContactFieldIsPreserved() {
         ServerStatus status = new ServerStatus(
                 Component.literal("A Minecraft Server"),

@@ -36,6 +36,7 @@ public final class ServerPingRecord implements ServerPingImpl {
     private static WrappedChatComponent DEFAULT_DESCRIPTION;
 
     private static ConstructorAccessor PING_CTOR;
+    private static ConstructorAccessor NAME_AND_ID_CTOR;
     private static WrappedCodec CODEC;
 
     private static EquivalentConverter<List<WrappedGameProfile>> PROFILE_LIST_CONVERTER;
@@ -84,13 +85,13 @@ public final class ServerPingRecord implements ServerPingImpl {
 
                 if (MinecraftVersion.v1_21_10.atOrAbove()) {
                     NAME_AND_ID_CLASS = MinecraftReflection.getMinecraftClass("server.players.NameAndId");
+                    NAME_AND_ID_CTOR = Accessors.getConstructorAccessor(NAME_AND_ID_CLASS, MinecraftReflection.getGameProfileClass());
                     NAME_AND_ID_WRAPPER = AutoWrapper.wrap(NameAndId.class, NAME_AND_ID_CLASS);
 
                     PROFILE_LIST_CONVERTER = BukkitConverters.getListConverter(new EquivalentConverter<>() {
                         @Override
                         public Object getGeneric(WrappedGameProfile specific) {
-                            NameAndId wrapper = new NameAndId(specific.getUUID(), specific.getName());
-                            return NAME_AND_ID_WRAPPER.getGeneric(wrapper);
+                            return NAME_AND_ID_CTOR.invoke(specific.getHandle());
                         }
 
                         @Override
